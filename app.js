@@ -1,4 +1,4 @@
-const RAZAO_BUILD = 'v16.0';
+const RAZAO_BUILD = 'v16';
 const ReactDOM = window.ReactDOM;
 const { useState, useEffect, useMemo, useCallback } = React;
 /* ------------------------------------------------------------------ */
@@ -81,6 +81,10 @@ function nomeInstituicao(nome) {
 function InstitutionMark({ nome, size = 27 }) {
     const m = marcaInstituicao(nome);
     const fontSize = Math.max(9, size * (m.label.length > 3 ? 0.26 : 0.34));
+    const n = normalizarInstituicao(nome);
+    const logo = n === 'BB' || n === 'DO BRASIL' ? 'bb' : n.includes('BTG') ? 'btg' : n.includes('NUBANK') ? 'nu' : n.includes('C6') ? 'c6' : n.includes('PICPAY') ? 'picpay' : n.includes('MERCADO PAGO') ? 'mercadopago' : null;
+    const [failed,setFailed] = useState(false);
+    if (logo && !failed) return React.createElement("img",{className:"inst-mark bank-logo",src:"./logos/"+logo+".png",alt:nomeInstituicao(nome),width:size,height:size,onError:()=>setFailed(true)});
     return React.createElement("div", {
         className: "inst-mark", style: {
             width: size, height: size, fontSize,
@@ -751,6 +755,7 @@ function TabelaPeriodica({ ativos, refTaxas, today }) {
                 React.createElement("h2", null, "Resultado financeiro e rentabilidade"),
                 React.createElement("p", null, "Resultado da carteira e do CDI por per\u00EDodo")),
             React.createElement("div", { className: "chips compact" }, [['mes', 'Por m\u00EAs'], ['ano', 'Por ano']].map(x => React.createElement("button", { key: x[0], className: modo === x[0] ? 'on' : '', onClick: () => setModo(x[0]) }, x[1])))),
+        React.createElement(PeriodResultChart,{rows}),
         React.createElement("div", { className: "periodo-table" },
             React.createElement("div", { className: "periodo-head" },
                 React.createElement("span", null, modo === 'mes' ? 'M\u00EAs' : 'Ano'),
@@ -759,8 +764,8 @@ function TabelaPeriodica({ ativos, refTaxas, today }) {
                 React.createElement("span", null, "CDI")),
             rows.map(r => React.createElement("div", { className: "periodo-row", key: r.key },
                 React.createElement("span", null, r.label),
-                React.createElement("span", { className: r.ganho >= 0 ? 'green-txt' : 'warn' }, fmtBRL(r.ganho)),
-                React.createElement("span", { className: r.ret >= 0 ? 'green-txt' : 'warn' }, fmtPct(r.ret)),
+                React.createElement("span", { className: 'neutral-number' }, fmtBRL(r.ganho)),
+                React.createElement("span", { className: r.cdi == null || r.ret === r.cdi ? 'neutral-number' : r.ret > r.cdi ? 'green-txt' : 'warn' }, fmtPct(r.ret)),
                 React.createElement("span", { className: "muted" }, r.cdi == null ? '\u2014' : fmtPct(r.cdi))))));
 }
 function buildRentabilidadeMensalMatrix(ativos, ref, today) {
@@ -1239,6 +1244,7 @@ function PortfolioLine({ series, showInvested = false }) {
                 " Valor investido")));
 }
 function PerformanceBars({ ativos, refTaxas, today, period }) {
+    const [picked,setPicked] = useState(null);
     const months = [];
     const end = new Date(today + 'T00:00:00');
     const inicioCarteira = periodStart('todo', today, ativos);
@@ -1257,8 +1263,9 @@ function PerformanceBars({ ativos, refTaxas, today, period }) {
     const max = Math.max(0.1, ...visiveis.flatMap(x => [x.r, x.c]));
     const showYear = n > 12;
     return React.createElement("div", { className: "bars-chart" },
+        React.createElement("div",{className:"chart-readout","aria-live":"polite"},picked === null || !months[picked] ? "Toque em um mês para consultar os valores" : months[picked].label+" "+months[picked].ano+" · Carteira "+fmtPct(months[picked].r)+" · CDI "+fmtPct(months[picked].c)),
         React.createElement("div", { className: "bars-scroll" },
-            React.createElement("div", { className: "bars-grid", style: { minWidth: Math.max(300, months.length * 40) } }, months.map((m, i) => React.createElement("div", { className: "bar-group", key: i },
+            React.createElement("div", { className: "bars-grid", style: { minWidth: Math.max(260, months.length * 47) } }, months.map((m, i) => React.createElement("button", { className: "bar-group chart-button"+(picked===i?' picked':''), key: i, onClick:()=>setPicked(i), "aria-label":m.label+" Carteira "+fmtPct(m.r)+" CDI "+fmtPct(m.c) },
                 React.createElement("small", { className: "bar-value" }, m.temDado ? fmtPct(m.r) : ''),
                 React.createElement("div", { className: "bar-pair" },
                     React.createElement("span", { className: "bar green", style: { height: `${Math.max(3, (m.r / max) * 118)}px` }, title: `Carteira ${fmtPct(m.r)}` }),
@@ -1272,58 +1279,96 @@ function PerformanceBars({ ativos, refTaxas, today, period }) {
                 React.createElement("i", { className: "dot blue" }),
                 " CDI")));
 }
-const h = React.createElement;
-const navItems = [['painel','Painel','grid'],['aplicacoes','Aplicações','wallet'],['analise','Análise','barChart'],['mais','Mais','menu']];
-function ReferenceHeader({tab, setTab}) {
-    return h('header',{className:'ref-header new-head'},
-        h('button',{className:'wordmark',onClick:()=>setTab('painel'),'aria-label':'Razão · Painel'},
-            h('img',{src:'./icon-180.png',alt:''}),h('b',null,'Razão'),h('small',null,'RENDA FIXA')),
-        h('nav',{className:'desktop-tabs','aria-label':'Menu principal'},navItems.map(([key,label,icon])=>
-            h('button',{key,className:key===tab?'active':'',onClick:()=>setTab(key)},h(Icon,{name:icon}),label))),
-        h('span',{className:'local-tag'},h('i'), 'Carteira local'));
+function ReferenceHeader({ refTaxas, status, onRefresh, onNew, onDados, tab, setTab, onBack, canBack }) {
+    return React.createElement(React.Fragment, null,
+        React.createElement("header", { className: "ref-header" },
+            React.createElement("div", { className: "topbar" },
+                canBack ? React.createElement("button", { className: "back-btn global-back", onClick: onBack, "aria-label": "Voltar" }, "‹ Voltar") : React.createElement("span", {className:"header-spacer"}),
+                React.createElement("div", { className: "brand" },
+                    React.createElement("div", { className: "brand-name" }, "RAZ\u00C3O"),
+                    React.createElement("div", { className: "brand-sub" }, "RENDA FIXA")),
+                React.createElement("span", {className:"header-spacer"})),
+            React.createElement("nav", { className: "desktop-tabs" }, [['painel', 'Painel', 'home'], ['aplicacoes', 'Aplica\u00E7\u00F5es', 'bank'], ['analise', 'An\u00E1lise', 'barChart'], ['mais', 'Mais', 'menu']].map(([k, l, ic]) => React.createElement("button", { key: k, className: tab === k ? 'active' : '', onClick: () => setTab(k) },
+                React.createElement(Icon, { name: ic, size: 15 }),
+                l)))));
 }
-function RefCard({ children, className = '', onClick }) { return h('section', { className: 'ref-card ' + className, onClick }, children); }
-function maturityList(ativos, metrics, horizon) {
-    return ativos.filter(i=>{
-        const days=metrics[i.id].diasRestantes;
-        return Number.isFinite(days) && (horizon==='vencidos' ? days<0 : days>=0 && days<=horizon);
-    }).sort((a,b)=>a.dataVencimento.localeCompare(b.dataVencimento)||a.instituicao.localeCompare(b.instituicao));
-}
-function ReferenceDashboard({ativos,totais,ganhoLiquido,metricsById,today,refTaxas,onNew,onSelectInv,setTab,diasAlerta}) {
-    const [horizon,setHorizon]=useState(30);
-    const list=maturityList(ativos,metricsById,horizon);
-    const total=list.reduce((s,i)=>s+metricsById[i.id].valorEstLiquidoVenc,0);
-    const alerts=diasAlerta>0 ? maturityList(ativos,metricsById,diasAlerta).length : 0;
-    const groups=grupoInstituicoes(ativos,metricsById);
-    const month=ativos.length ? periodReturnMD(ativos,periodStart('mes',today,ativos),today,refTaxas,today,metricsById) : null;
-    const date=new Date(today+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-    const buckets=Object.entries(ativos.reduce((acc,i)=>{const key=i.indexador || 'Outro';acc[key]=(acc[key]||0)+(Number(i.valorAplicado)||0);return acc;},{})).sort((a,b)=>b[1]-a[1]);
-    const card=(label,value,note,icon)=>h('div',{className:'snapshot',key:label},h('div',{className:'snap-label'},h(Icon,{name:icon}),label),h('strong',null,value),h('small',null,note));
-    return h('div',{className:'screen overview'},
-        h('div',{className:'overview-heading'},h('div',null,h('h1',null,'Visão geral'),h('p',null,date)),h('button',{className:'primary-action',onClick:onNew},h(Icon,{name:'plus'}),'Nova aplicação')),
-        h('section',{className:'balance'},
-            h('div',{className:'engraving','aria-hidden':true},Array.from({length:28},(_,n)=>h('i',{key:n,style:{'--n':n}}))),
-            h('div',{className:'balance-content'},h('span',{className:'balance-label'},h(Icon,{name:'wallet'}),'Patrimônio líquido estimado'),h('strong',null,fmtBRL(totais.liquido)),h('div',{className:'balance-foot'},h('b',null,(ganhoLiquido>0?'+':'')+fmtBRL(ganhoLiquido)), ' de ganho líquido acumulado'),ativos.length>0 && h('small',{className:'cdi-date'},'Referência do CDI em '+fmtData(refTaxas.dataCDI)))),
-        h('div',{className:'snapshots'},card('Capital aplicado',fmtBRL(totais.aplicado),ativos.length+' aplicações ativas','coins'),card('Rentabilidade no mês',fmtPct(month),'Carteira de renda fixa','trendingUp'),card('Patrimônio bruto',fmtBRL(totais.bruto),groups.length+' instituições na carteira','bank')),
-        h('div',{className:'dash-columns'},
-            h('section',{className:'desk-card agenda'},h('header',null,h('span',{className:'section-icon'},h(Icon,{name:'calendar',size:20})),h('h2',null,'Agenda de vencimentos')),
-                h('div',{className:'agenda-tools'},h('label',null,'Período',h('select',{value:horizon,onChange:e=>setHorizon(e.target.value==='vencidos'?'vencidos':Number(e.target.value))},[...new Set([7,30,60,90,...(diasAlerta>0?[diasAlerta]:[])])].sort((a,b)=>a-b).map(d=>h('option',{value:d,key:d},'Próximos '+d+' dias')),h('option',{value:'vencidos'},'Já vencidos')))),
-                alerts>0 && h('small',{className:'agenda-alert'},'Alerta da carteira · '+alerts+' vencimento(s) em até '+diasAlerta+' dias'),
-                list.length ? h('div',null,h('div',{className:'agenda-total'},h('small',null,list.length+' '+(list.length===1?'aplicação':'aplicações')+' · Líquido estimado no vencimento'),h('b',null,fmtBRL(total))),
-                    list.map(i=>{const m=metricsById[i.id],d=m.diasRestantes;return h('button',{className:'agenda-row',key:i.id,onClick:()=>onSelectInv(i.id)},h('time',{dateTime:i.dataVencimento},i.dataVencimento.slice(-2),h('small',null,new Date(i.dataVencimento+'T12:00:00').toLocaleDateString('pt-BR',{month:'short'}).replace('.',''))),h('span',null,h('b',null,i.tipo+' · '+nomeInstituicao(i.instituicao)),h('small',null,fmtData(i.dataVencimento)+' · '+(d===0?'Hoje':d===1?'Amanhã':d<0?'Vencido':'Em '+d+' dias'))),h('strong',null,fmtBRL(m.valorEstLiquidoVenc)),h(Icon,{name:'chevronRight',size:14}));}))
-                    : h('div',{className:'blank-state'},h(Icon,{name:'calendar',size:28}),h('b',null,horizon==='vencidos'?'Nenhuma aplicação vencida':'Nenhum vencimento no período'),h('p',null,ativos.length?'Selecione outro período para consultar a agenda.':'Os vencimentos aparecem aqui ao cadastrar suas aplicações.'))),
-            h('section',{className:'desk-card allocation'},h('header',null,h('span',{className:'section-icon'},h(Icon,{name:'pieChart',size:20})),h('h2',null,'Composição da carteira')),
-            h('p',{className:'description'},'Distribuição do capital por indexador'),
-            buckets.length ? h('div',{className:'allocation-list'},buckets.map(([k,v])=>h('div',{key:k},h('div',{className:'allocation-label'},h('b',null,k),h('span',null,fmtPct(100*v/totais.aplicado))),h('div',{className:'track'},h('i',{style:{width:(100*v/totais.aplicado)+'%'}}))))) : h('div',{className:'allocation-empty'},h('span',{className:'empty-ring','aria-hidden':true}),h('p',null,'Aguardando a primeira aplicação')),
-            h('button',{className:'text-action',onClick:()=>setTab('analise')},'Abrir análise',h(Icon,{name:'chevronRight',size:14})))));
+function RefCard({ children, className = '', onClick }) { return React.createElement("section", { className: 'ref-card ' + className, onClick, role: onClick ? 'button' : undefined, tabIndex: onClick ? 0 : undefined, onKeyDown: onClick ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined }, children); }
+function ReferenceDashboard({ ativos, totais, ganhoLiquido, metricsById, refTaxas, today, evolucao, setTab, period, setPeriod, diasAlerta, onNew }) {
+    const grupos = grupoInstituicoes(ativos, metricsById);
+    const inicioMes = periodStart('mes', today, ativos), inicioAno = periodStart('ano', today, ativos);
+    const retMes = periodReturnMD(ativos, inicioMes, today, refTaxas, today, metricsById), cdiMes = cdiReturnMD(ativos, inicioMes, today, refTaxas, today);
+    const retAno = periodReturnMD(ativos, inicioAno, today, refTaxas, today, metricsById), cdiAno = cdiReturnMD(ativos, inicioAno, today, refTaxas, today);
+    const pctMes = retMes != null && cdiMes > 0 ? retMes / cdiMes * 100 : null, pctAno = retAno != null && cdiAno > 0 ? retAno / cdiAno * 100 : null;
+    const vencProximos = diasAlerta > 0 ? ativos.filter(i => metricsById[i.id].diasRestantes != null && metricsById[i.id].diasRestantes >= 0 && metricsById[i.id].diasRestantes <= diasAlerta) : [];
+    return React.createElement("div", { className: "screen" },
+        React.createElement("div", { className: "page-head" },
+            React.createElement("h1", null, "Painel"),
+            React.createElement("button", { className: "circle-plus", onClick: onNew, "aria-label": "Nova aplica\u00E7\u00E3o" },
+                React.createElement(Icon, { name: "plus", size: 18 }))),
+        React.createElement(RefCard, { className: "hero-card" },
+            React.createElement("div", { className: "hero-label" }, "Patrim\u00F4nio l\u00EDquido"),
+            React.createElement("div", { className: "hero-row" },
+                React.createElement("div", null,
+                    React.createElement("div", { className: "hero-value" }, fmtBRL(totais.liquido)),
+                    React.createElement("div", { className: "hero-gain" },
+                        "+",
+                        fmtBRL(Math.max(ganhoLiquido, 0)),
+                        " ",
+                        React.createElement("span", null,
+                            "\u25B2 ",
+                            fmtPct(totais.aplicado > 0 ? ganhoLiquido / totais.aplicado * 100 : 0))),
+                    React.createElement("div", { className: "hero-note" }, "Ganho l\u00EDquido (desde o in\u00EDcio)"),
+                    React.createElement("div", { className: "hero-note" }, "Patrim\u00F4nio bruto: ", React.createElement("b", null, fmtBRL(totais.bruto)))),
+                React.createElement("div", { className: "hero-spark" },
+                    React.createElement(PortfolioLine, { series: evolucao })))),
+        dadosParciais(refTaxas, today) && React.createElement("div", { className: "partial-note" },
+            React.createElement(Icon, { name: "info", size: 13 }),
+            React.createElement("span", null,
+                "O Bacen ainda n\u00E3o publicou o CDI de hoje (",
+                fmtData(today),
+                ") \u2014 valores consideram at\u00E9 ",
+                fmtData(refTaxas.dataCDI),
+                ". Atualiza sozinho amanh\u00E3.")),
+        React.createElement("div", { className: "two-col stats-row" },
+            React.createElement(RefCard, null,
+                React.createElement("div", { className: "card-title" }, "Rentabilidade (m\u00EAs)"),
+                React.createElement("div", { className: "hero-value small" }, retMes == null ? '\u2014' : fmtPct(retMes)),
+                React.createElement("div", { className: "hero-gain" }, pctMes == null ? '\u2014' : React.createElement(React.Fragment, null, "\u25B2 ", fmtPct(pctMes), " do CDI")),
+                React.createElement("div", { className: "hero-note" }, "CDI: ", cdiMes == null ? '\u2014' : fmtPct(cdiMes))),
+            React.createElement(RefCard, null,
+                React.createElement("div", { className: "card-title" }, "Rentabilidade (ano)"),
+                React.createElement("div", { className: "hero-value small" }, retAno == null ? '\u2014' : fmtPct(retAno)),
+                React.createElement("div", { className: "hero-gain" }, pctAno == null ? '\u2014' : React.createElement(React.Fragment, null, "\u25B2 ", fmtPct(pctAno), " do CDI")),
+                React.createElement("div", { className: "hero-note" }, "CDI: ", cdiAno == null ? '\u2014' : fmtPct(cdiAno)))),
+        React.createElement("div", { className: "two-col stats-row" },
+            React.createElement(RefCard, { className: "clickable", onClick: () => setTab('instituicoes') },
+                React.createElement("div", { className: "card-title" }, "Carteira"),
+                React.createElement("div", { className: "carteira-stats" },
+                    React.createElement("div", null,
+                        React.createElement("strong", null, grupos.length),
+                        React.createElement("span", null, "institui\u00E7\u00F5es")),
+                    React.createElement("div", null,
+                        React.createElement("strong", null, ativos.length),
+                        React.createElement("span", null, "investimentos"))),
+                React.createElement("div", { className: "hero-note" }, "IR + IOF a pagar (estimado): ", React.createElement("b", { className: "warn" }, fmtBRL(Math.max(totais.bruto - totais.liquido, 0))))),
+            React.createElement(RefCard, { className: "clickable atencao-card", onClick: () => setTab('vencimentos') },
+                React.createElement("div", { className: "card-title" }, "Aten\u00E7\u00E3o"),
+                React.createElement("div", { className: "atencao-row" },
+                    React.createElement("div", { className: "atencao-icon" },
+                        React.createElement(Icon, { name: "alert", size: 17 })),
+                    React.createElement("div", null,
+                        React.createElement("strong", null, vencProximos.length),
+                        React.createElement("span", null, diasAlerta > 0 ? `vencimentos em at\u00E9 ${diasAlerta} dias` : 'alertas desativados'))))));
 }
 function ReferenceApplications({ ativos, metricsById, refTaxas, today, setTab, onNew, openEdit, deleteInvestment, onResgatar, pendingInvId, clearPending, voltarAoTab, clearVoltar }) {
     const [filter, setFilter] = useState('Todas'), [q, setQ] = useState(''), [searchOpen, setSearchOpen] = useState(false), [selected, setSelected] = useState(null), [selectedPos, setSelectedPos] = useState(null), [selectedInv, setSelectedInv] = useState(null), [voltouDe, setVoltouDe] = useState(null);
+    const [layout, setLayout] = useState('instituicao'), [ordem, setOrdem] = useState('valor'), [fromFlat,setFromFlat]=useState(false);
     useEffect(() => {
         if (!pendingInvId)
             return;
         const inv = ativos.find(i => i.id === pendingInvId);
         if (inv) {
+            setFromFlat(false);
             setSelected(normalizarInstituicao(inv.instituicao));
             setSelectedPos(null);
             setSelectedInv(inv.id);
@@ -1334,6 +1379,9 @@ function ReferenceApplications({ ativos, metricsById, refTaxas, today, setTab, o
     }, [pendingInvId]);
     const passaFiltro = (g) => filter === 'Todas' || (filter === 'CDB' && g.items.some(i => i.tipo === 'CDB')) || (filter === 'LCI/LCA' && g.items.some(i => ['LCI', 'LCA'].includes(i.tipo))) || (filter === 'Tesouro' && g.items.some(i => i.tipo === 'Tesouro Direto')) || (filter === 'Outros' && g.items.some(i => !['CDB', 'LCI', 'LCA', 'Tesouro Direto'].includes(i.tipo)));
     const grupos = grupoInstituicoes(ativos, metricsById).filter(g => passaFiltro(g) && nomeInstituicao(g.nome).toLowerCase().includes(q.toLowerCase()));
+    const cdiInv = i => percentualCDIEquivalente(i, refTaxas, Math.max(metricsById[i.id].diasCorridos, 1)) ?? -Infinity;
+    const ordena = (a,b) => ordem === 'nome' ? a.instituicao.localeCompare(b.instituicao, 'pt-BR') : ordem === 'cdi' ? cdiInv(b)-cdiInv(a) : ordem === 'venc' ? a.dataVencimento.localeCompare(b.dataVencimento) : metricsById[b.id].valorAtualLiquido-metricsById[a.id].valorAtualLiquido;
+    grupos.sort((a,b) => ordem === 'nome' ? nomeInstituicao(a.nome).localeCompare(nomeInstituicao(b.nome),'pt-BR') : ordem === 'cdi' ? (pctCDIGrupo(b.items,metricsById,refTaxas)??-Infinity)-(pctCDIGrupo(a.items,metricsById,refTaxas)??-Infinity) : ordem === 'venc' ? a.items.map(x=>x.dataVencimento).sort()[0].localeCompare(b.items.map(x=>x.dataVencimento).sort()[0]) : b.liquido-a.liquido);
     const totalCarteira = ativos.reduce((s, i) => s + metricsById[i.id].valorAtualLiquido, 0) || 1;
     const g = selected ? grupos.find(x => x.key === selected) || grupoInstituicoes(ativos, metricsById).find(x => x.key === selected) : null;
     const backToList = () => { popScroll(); setSelected(null); setSelectedPos(null); setSelectedInv(null); };
@@ -1346,6 +1394,7 @@ function ReferenceApplications({ ativos, metricsById, refTaxas, today, setTab, o
         }
         popScroll();
         setSelectedInv(null);
+        if(fromFlat){setSelected(null);setSelectedPos(null);setFromFlat(false);}
     };
     if (g && selectedInv) {
         const inv = g.items.find(x => x.id === selectedInv), m = inv ? metricsById[inv.id] : null;
@@ -1354,7 +1403,7 @@ function ReferenceApplications({ ativos, metricsById, refTaxas, today, setTab, o
         return React.createElement("div", { className: "screen" },
             React.createElement("button", { className: "back-btn", onClick: voltarDoDetalhe },
                 "\u2039 ",
-                voltouDe === 'painel' ? 'Painel' : voltouDe === 'analise' ? "An\u00E1lise" : selectedPos ? "posi\u00E7\u00E3o" : nomeInstituicao(g.nome)),
+                voltouDe ? "Voltar" : fromFlat ? "Lista completa" : selectedPos ? "posi\u00E7\u00E3o" : nomeInstituicao(g.nome)),
             React.createElement(RefCard, { className: "detail-hero" },
                 React.createElement("div", null,
                     React.createElement("span", { className: "type-pill green" }, inv.tipo),
@@ -1521,7 +1570,10 @@ function ReferenceApplications({ ativos, metricsById, refTaxas, today, setTab, o
                     React.createElement(Icon, { name: "plus", size: 18 })))),
         searchOpen && React.createElement("input", { className: "search-input", autoFocus: true, value: q, onChange: e => setQ(e.target.value), placeholder: "Buscar institui\u00E7\u00E3o\u2026" }),
         React.createElement("div", { className: "chips" }, ['Todas', 'CDB', 'LCI/LCA', 'Tesouro', 'Outros'].map(x => React.createElement("button", { key: x, className: filter === x ? 'on' : '', onClick: () => setFilter(x) }, x))),
-        React.createElement("div", { className: "subhead" }, "Por institui\u00E7\u00E3o"),
+        React.createElement("div", { className: "list-controls" },
+            React.createElement("div", { className: "chips compact" }, [['instituicao','Por instituição'],['todos','Lista completa']].map(([k,l])=>React.createElement("button",{key:k,className:layout===k?'on':'',onClick:()=>setLayout(k)},l))),
+            React.createElement("label",null,"Classificar",React.createElement("select",{value:ordem,onChange:e=>setOrdem(e.target.value)},[['valor','Maior valor líquido'],['cdi','Maior % CDI equivalente'],['venc','Vencimento mais próximo'],['nome','Ordem alfabética']].map(([k,l])=>React.createElement("option",{key:k,value:k},l))))),
+        layout === 'todos' ? React.createElement(InvestmentOverviewList,{items:grupos.flatMap(g=>g.items).filter(i=>passaFiltro({items:[i]})).sort(ordena),metricsById,refTaxas,onSelect:i=>{pushScroll();setFromFlat(true);setSelected(normalizarInstituicao(i.instituicao));setSelectedInv(i.id);}}) :
         React.createElement("div", { className: "institution-list" }, grupos.map(gr => {
             const pctCDI = pctCDIGrupo(gr.items, metricsById, refTaxas);
             return React.createElement("button", { className: "institution-row", key: gr.key, onClick: () => { pushScroll(); setSelected(gr.key); } },
@@ -1581,7 +1633,7 @@ function ReferenceAccumulatedTable({ ativos, refTaxas, today }) {
                     React.createElement("span", { className: "accum-label" }, r.label),
                     React.createElement("strong", { className: r.ganhoBRL != null && r.ganhoBRL < 0 ? 'warn' : 'green-txt' }, r.ganhoBRL == null ? '\u2014' : fmtBRL(r.ganhoBRL))),
                 React.createElement("div", { className: "accum-row2-bottom" },
-                    React.createElement("span", { className: r.ret != null && r.cdi != null && r.ret < r.cdi ? 'warn' : 'green-txt' }, r.ret == null ? '\u2014' : fmtPct(r.ret)),
+                    React.createElement("span", { className: "neutral-number" }, r.ret == null ? '\u2014' : fmtPct(r.ret)),
                     React.createElement("span", { className: "accum-cdi" + (r.pctCDI != null && r.pctCDI < 100 ? ' below' : '') }, r.pctCDI == null ? '\u2014' : fmtPct(r.pctCDI) + ' CDI'),
                     React.createElement("span", { className: "muted" }, "IPCA ", r.ipca == null ? '\u2014' : fmtPct(r.ipca)))))),
         destaque ? React.createElement("div", { className: "accum-callout" + (acima ? '' : ' warn-bg') },
@@ -1625,7 +1677,7 @@ function buildInsights(ativos, metricsById, refTaxas, today) {
     return insights;
 }
 const INSIGHT_STYLE = { vencimentos: 'i0', concentracao: 'i1', oportunidade: 'i2' };
-function InsightsList({ ativos, metricsById, refTaxas, today }) {
+function InsightsList({ ativos, metricsById, refTaxas, today, onInsight }) {
     const insights = buildInsights(ativos, metricsById, refTaxas, today);
     if (!insights.length)
         return null;
@@ -1636,7 +1688,7 @@ function InsightsList({ ativos, metricsById, refTaxas, today }) {
                 React.createElement("div", null,
                     React.createElement("h2", null, "Insights"),
                     React.createElement("p", null, "Foco no que importa.")))),
-        React.createElement("div", { className: "insight-list" }, insights.map((a, i) => { const cls = INSIGHT_STYLE[a.tipo] || 'i0'; return React.createElement("div", { className: "insight", key: i },
+        React.createElement("div", { className: "insight-list" }, insights.map((a, i) => { const cls = INSIGHT_STYLE[a.tipo] || 'i0'; return React.createElement(onInsight?"button":"div", { className: "insight", key: i, onClick:onInsight?()=>onInsight(a.tipo):undefined },
             React.createElement("div", { className: `insight-icon ${cls}` },
                 React.createElement(Icon, { name: a.icon, size: 18 })),
             React.createElement("div", null,
@@ -1644,7 +1696,7 @@ function InsightsList({ ativos, metricsById, refTaxas, today }) {
                 React.createElement("strong", null, a.valor),
                 React.createElement("span", null, a.texto),
                 a.tag && React.createElement("small", { className: a.tagWarn ? 'warn' : 'green-txt' }, a.tag)),
-            React.createElement(Icon, { name: "chevronRight", size: 16, color: "var(--muted)" })); })));
+            onInsight && React.createElement(Icon, { name: "chevronRight", size: 16, color: "var(--muted)" })); })));
 }
 function buildRentabilidadePercentSeries(ativos, refTaxas, today) {
     const inicio = periodStart('todo', today, ativos);
@@ -1706,7 +1758,7 @@ function RentabilidadePercentChart({ ativos, refTaxas, today }) {
                 React.createElement("i", { className: "dot", style: { background: '#F59E0B' } }),
                 " IPCA ", fmtPct(ultimo.ipca))));
 }
-function VencimentosFuturosChart({ ativos, metricsById, today }) {
+function VencimentosFuturosChart({ ativos, metricsById, today, onMonth }) {
     const buckets = {};
     ativos.forEach(inv => {
         const m = metricsById[inv.id];
@@ -1728,7 +1780,7 @@ function VencimentosFuturosChart({ ativos, metricsById, today }) {
                 React.createElement("h2", null, "Vencimentos futuros"),
                 React.createElement("p", null, "Quanto fica dispon\u00EDvel, m\u00EAs a m\u00EAs"))),
         React.createElement("div", { className: "bars-scroll" },
-            React.createElement("div", { className: "venc-grid", style: { minWidth: Math.max(300, rows.length * 52) } }, rows.map(r => React.createElement("div", { className: "venc-col", key: r.key },
+            React.createElement("div", { className: "venc-grid", style: { minWidth: Math.max(260, rows.length * 52) } }, rows.map(r => React.createElement(onMonth?"button":"div", { className: "venc-col"+(onMonth?" chart-button":""), key: r.key, onClick:onMonth?()=>onMonth(r.key):undefined, "aria-label":r.label+" "+fmtBRL(r.valor) },
                 React.createElement("small", { className: "venc-value" }, fmtBRLk(r.valor)),
                 React.createElement("div", { className: "venc-bar-wrap" },
                     React.createElement("div", { className: "venc-bar", style: { height: `${Math.max(4, r.valor / max * 110)}px` } })),
@@ -1760,7 +1812,7 @@ function ReferenceComposicao({ ativos, metricsById, refTaxas, today }) {
         React.createElement("div", { className: "chips compact" }, [['instituicao', 'Por institui\u00E7\u00E3o'], ['tipo', 'Por tipo'], ['prazo', 'Por prazo']].map(x => React.createElement("button", { key: x[0], className: modo === x[0] ? 'on' : '', onClick: () => setModo(x[0]) }, x[1]))),
         React.createElement(Donut, { items: donutItems, total: total, centerLabel: fmtBRL(total) }));
 }
-function ReferenceAnalysis({ ativos, metricsById, refTaxas, today, evolucao, setTab, onSelectInv }) {
+function ReferenceAnalysis({ ativos, metricsById, refTaxas, today, evolucao, setTab, onSelectInv, onMonth, onInsight }) {
     const [period, setPeriod] = useState('mes'), [group, setGroup] = useState('tipo');
     const start = periodStart(period, today, ativos);
     const ret = periodReturnMD(ativos, start, today, refTaxas, today, metricsById), cdi = cdiReturnMD(ativos, start, today, refTaxas, today), diff = ret != null && cdi != null ? ret - cdi : null, pct = ret != null && cdi > 0 ? ret / cdi * 100 : null;
@@ -1811,8 +1863,8 @@ function ReferenceAnalysis({ ativos, metricsById, refTaxas, today, evolucao, set
             React.createElement("div", { className: "section-head" },
                 React.createElement("div", null,
                     React.createElement("h2", null, "Desempenho"),
-                    React.createElement("p", null, "Evolu\u00E7\u00E3o do patrim\u00F4nio l\u00EDquido"))),
-            React.createElement(PortfolioLine, { series: evolucao, showInvested: true })),
+                    React.createElement("p", null, "Capital investido, patrimônio e ganho líquido"))),
+            React.createElement(PatrimonyChart, {series:evolucao,ativos,metricsById,refTaxas,today})),
         React.createElement(ReferenceAccumulatedTable, { ativos: ativos, refTaxas: refTaxas, today: today }),
         React.createElement(TabelaPeriodica, { ativos: ativos, refTaxas: refTaxas, today: today }),
         React.createElement(RefCard, null,
@@ -1833,8 +1885,8 @@ function ReferenceAnalysis({ ativos, metricsById, refTaxas, today, evolucao, set
                     React.createElement("strong", { className: r.r < 0 ? 'warn' : 'green-txt' }, fmtPct(r.r)),
                     React.createElement("strong", { className: "green-txt" }, fmtPct(r.rm))))),
         React.createElement(RankingRendimentoMensal, { ativos: ativos, metricsById: metricsById, onSelectInv: onSelectInv, refTaxas: refTaxas, today: today }),
-        React.createElement(VencimentosFuturosChart, { ativos: ativos, metricsById: metricsById, today: today }),
-        React.createElement(InsightsList, { ativos: ativos, metricsById: metricsById, refTaxas: refTaxas, today: today })));
+        React.createElement(VencimentosFuturosChart, { ativos: ativos, metricsById: metricsById, today: today, onMonth }),
+        React.createElement(InsightsList, { ativos: ativos, metricsById: metricsById, refTaxas: refTaxas, today: today, onInsight })));
 }
 function RankingRendimentoMensal({ ativos, metricsById, onSelectInv, refTaxas, today }) {
     if (ativos.length < 1)
@@ -1961,7 +2013,7 @@ function MoreScreen({ onDados, onNew, setTab, refTaxas, taxaStatus, onRefresh, o
                     React.createElement("p", null, "Seus dados ficam armazenados localmente neste dispositivo. O aplicativo n\u00E3o depende de um servidor para guardar sua carteira.")))),
         showSheet === 'moeda' && React.createElement(OptionSheet, { title: "Moeda", subtitle: "Por enquanto o Raz\u00E3o trabalha s\u00F3 com Real \u2014 novas moedas podem entrar em vers\u00F5es futuras.", options: [{ value: 'BRL', label: 'Real (R$)' }], value: "BRL", onSelect: () => { }, onClose: () => setShowSheet(null) }),
         showSheet === 'tema' && React.createElement(OptionSheet, { title: "Tema", subtitle: "\"Autom\u00E1tico\" segue o tema do seu celular.", options: [{ value: 'auto', label: 'Autom\u00E1tico' }, { value: 'dark', label: 'Escuro' }, { value: 'light', label: 'Claro' }], value: tema, onSelect: setTema, onClose: () => setShowSheet(null) }),
-        showSheet === 'notificacoes' && React.createElement(OptionSheet, { title: "Notifica\u00E7\u00F5es", subtitle: "Escolha o prazo do alerta exibido na agenda do painel.", options: [7, 15, 30, 60, 90, 0].map(v => ({ value: v, label: ALERTA_LABELS[v] })), value: diasAlerta, onSelect: setDiasAlerta, onClose: () => setShowSheet(null) }),
+        showSheet === 'notificacoes' && React.createElement(OptionSheet, { title: "Notifica\u00E7\u00F5es", subtitle: "Define com quanta anteced\u00EAncia o card \"Aten\u00E7\u00E3o\" do Painel avisa sobre vencimentos pr\u00F3ximos.", options: [7, 15, 30, 60, 90, 0].map(v => ({ value: v, label: ALERTA_LABELS[v] })), value: diasAlerta, onSelect: setDiasAlerta, onClose: () => setShowSheet(null) }),
         showSheet === 'cdi' && React.createElement(OptionSheet, { title: "Taxas de refer\u00EAncia", onClose: () => setShowSheet(null), extra: React.createElement("div", { style: { display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 6 } },
                 React.createElement("div", { className: "cdi-info-row" },
                     React.createElement("span", null, "CDI"),
@@ -1979,10 +2031,27 @@ function MoreScreen({ onDados, onNew, setTab, refTaxas, taxaStatus, onRefresh, o
                 React.createElement("button", { onClick: onRefresh, style: { background: C.blue, color: '#fff', border: 'none', borderRadius: 9, padding: '10px 14px', fontWeight: 750, cursor: 'pointer', marginTop: 4 } }, "Atualizar agora")) }));
 }
 function App() {
-    const [loading, setLoading] = useState(true), [investments, setInvestments] = useState([]), [refTaxas, setRefTaxas] = useState(defaultRef), [taxaStatus, setTaxaStatus] = useState('manual'), [historicoIndices, setHistoricoIndices] = useState({ cdi: [], selic: [], status: 'idle' }), [tab, setTabRaw] = useState('painel'), [period, setPeriod] = useState('mes'), [showForm, setShowForm] = useState(false), [editingId, setEditingId] = useState(null), [form, setForm] = useState(emptyForm), [formError, setFormError] = useState(''), [showDados, setShowDados] = useState(false), [backupMsg, setBackupMsg] = useState(''), [today, setToday] = useState(todayStr()), [historicoTick, setHistoricoTick] = useState(0), [showResgate, setShowResgate] = useState(null), [showRelatorio, setShowRelatorio] = useState(false), [pendingInvId, setPendingInvId] = useState(null), [tema, setTema] = useState(() => localStorage.getItem('rf-tema') || 'auto'), [diasAlerta, setDiasAlerta] = useState(() => Number(localStorage.getItem('rf-dias-alerta') ?? 30)), [showSheet, setShowSheet] = useState(null), [voltarAoTab, setVoltarAoTab] = useState(null);
-    const tabScrollRef = React.useRef({});
+    const [loading, setLoading] = useState(true), [investments, setInvestments] = useState([]), [refTaxas, setRefTaxas] = useState(defaultRef), [taxaStatus, setTaxaStatus] = useState('manual'), [historicoIndices, setHistoricoIndices] = useState({ cdi: [], selic: [], status: 'idle' }), [tab, setTabRaw] = useState('painel'), [period, setPeriod] = useState('mes'), [showForm, setShowForm] = useState(false), [editingId, setEditingId] = useState(null), [form, setForm] = useState(emptyForm), [formError, setFormError] = useState(''), [showDados, setShowDados] = useState(false), [backupMsg, setBackupMsg] = useState(''), [today, setToday] = useState(todayStr()), [historicoTick, setHistoricoTick] = useState(0), [showResgate, setShowResgate] = useState(null), [showRelatorio, setShowRelatorio] = useState(false), [pendingInvId, setPendingInvId] = useState(null), [tema, setTema] = useState(() => localStorage.getItem('rf-tema') || 'auto'), [diasAlerta, setDiasAlerta] = useState(() => Number(localStorage.getItem('rf-dias-alerta')) || 60), [showSheet, setShowSheet] = useState(null), [voltarAoTab, setVoltarAoTab] = useState(null);
+    const tabScrollRef = React.useRef({}), navStack = React.useRef([]);
+    useEffect(()=>{
+        const vv=window.visualViewport, root=document.documentElement;
+        const update=()=>{root.style.setProperty('--keyboard-viewport',(vv?.height||window.innerHeight)+'px');root.style.setProperty('--keyboard-top',(vv?.offsetTop||0)+'px');};
+        update();vv?.addEventListener('resize',update);vv?.addEventListener('scroll',update);window.addEventListener('resize',update);
+        return()=>{vv?.removeEventListener('resize',update);vv?.removeEventListener('scroll',update);window.removeEventListener('resize',update);};
+    },[]);
+    const [maturityMonth,setMaturityMonth] = useState(null), [insightType,setInsightType] = useState(null);
+    const goBack = () => {
+        const local=document.querySelector('main .screen > .back-btn');
+        if(local){local.click();return;}
+        const dest=navStack.current.pop();
+        if(dest){setTabRaw(dest);requestAnimationFrame(()=>window.scrollTo(0,tabScrollRef.current[dest]||0));}
+    };
     const setTab = useCallback((novaTab) => {
+        if(novaTab===tab) return;
+        if(navStack.current.at(-1)===novaTab) navStack.current.pop();
+        else navStack.current.push(tab);
         tabScrollRef.current[tab] = window.scrollY || 0;
+        if(novaTab==='vencimentos' && tab==='painel') setMaturityMonth(null);
         setTabRaw(novaTab);
         const y = tabScrollRef.current[novaTab] || 0;
         requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)));
@@ -2039,7 +2108,7 @@ function App() {
     function handleSave() { if (!form.instituicao.trim())
         return setFormError('Informe a instituição / emissor.'); if (!form.dataAplicacao)
         return setFormError('Informe a data de aplicação.'); if (!form.dataVencimento)
-        return setFormError('Informe o vencimento.'); if (form.dataVencimento < form.dataAplicacao) return setFormError('O vencimento deve ser igual ou posterior à aplicação.'); const valor = Number(form.valorAplicado); if (!valor || valor <= 0)
+        return setFormError('Informe o vencimento.'); const valor = Number(form.valorAplicado); if (!valor || valor <= 0)
         return setFormError('Informe um valor aplicado válido.'); const grupoSelecionado = form.vincularA ? investments.find(inv => inv.id === form.vincularA || (inv.groupId || inv.id) === form.vincularA) : null; const groupId = grupoSelecionado ? (grupoSelecionado.groupId || grupoSelecionado.id) : (editingId ? ((investments.find(inv => inv.id === editingId)?.groupId) || editingId) : uid()); const campos = { instituicao: form.instituicao.trim(), tipo: form.tipo, indexador: form.indexador, parametroValor: form.parametroValor === '' ? 0 : Number(form.parametroValor), dataAplicacao: form.dataAplicacao, dataVencimento: form.dataVencimento, valorAplicado: valor, liquidez: form.liquidez, isentoIR: !!form.isentoIR, aliquotaIRManual: form.aliquotaIRManual === '' ? '' : Number(form.aliquotaIRManual), taxaOverrideAnual: form.taxaOverrideAnual === '' ? '' : Number(form.taxaOverrideAnual), carteira: form.carteira.trim(), observacoes: form.observacoes, groupId, tituloTesouro: form.tituloTesouro?.trim() || '', quantidade: form.quantidade === '' ? '' : Number(form.quantidade), precoUnitarioCompra: form.precoUnitarioCompra === '' ? '' : Number(form.precoUnitarioCompra), precoUnitarioAtual: form.precoUnitarioAtual === '' ? '' : Number(form.precoUnitarioAtual), valorAtualBrutoManual: form.valorAtualBrutoManual === '' ? '' : Number(form.valorAtualBrutoManual), taxaCustodiaB3: form.taxaCustodiaB3 === '' ? 0.20 : Number(form.taxaCustodiaB3), tesouroCupom: form.tesouroCupom || 'Não' }; if (editingId)
         persist(investments.map(inv => inv.id === editingId ? { ...inv, ...campos } : inv));
     else
@@ -2087,15 +2156,17 @@ function App() {
     if (loading)
         return React.createElement("div", { className: "loading-screen" }, "Carregando sua carteira\u2026");
     if (showRelatorio)
-        return React.createElement(RelatorioPrint, { ativos: ativos, historico: historico, totais: totais, ganhoLiquido: ganhoLiquido, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, onClose: () => { popScroll(); setShowRelatorio(false); } });
+        return React.createElement(ReportV16, { ativos: ativos, historico: historico, totais: totais, ganhoLiquido: ganhoLiquido, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, onClose: () => { popScroll(); setShowRelatorio(false); } });
     return React.createElement("div", { className: "ref-app" },
-        React.createElement(ReferenceHeader, { refTaxas: refTaxas, status: taxaStatus, onRefresh: refreshTaxas, onNew: openNew, onDados: () => { setBackupMsg(''); setShowDados(true); }, tab: tab, setTab: setTab }),
+        React.createElement(ReferenceHeader, { refTaxas: refTaxas, status: taxaStatus, onRefresh: refreshTaxas, onNew: openNew, onDados: () => { setBackupMsg(''); setShowDados(true); }, tab: tab, setTab: setTab, onBack:goBack, canBack:navStack.current.length>0 }),
         React.createElement("main", null,
-            tab === 'painel' && React.createElement(ReferenceDashboard, { ativos: ativos, totais: totais, ganhoLiquido: ganhoLiquido, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, setTab: setTab, period: period, setPeriod: setPeriod, diasAlerta: diasAlerta, onSelectInv: id => { setPendingInvId(id); setVoltarAoTab('painel'); setTab('aplicacoes'); }, onNew: openNew }),
+            tab === 'vencimentos' && React.createElement(MaturityScreen,{ativos,metricsById,refTaxas,today,days:diasAlerta,month:maturityMonth,onSelect:i=>{setPendingInvId(i.id);setVoltarAoTab('vencimentos');setTab('aplicacoes');}}),
+            tab === 'insight' && React.createElement(InsightScreen,{ativos,metricsById,refTaxas,today,type:insightType,onSelect:i=>{setPendingInvId(i.id);setVoltarAoTab('insight');setTab('aplicacoes');}}),
+            tab === 'painel' && React.createElement(ReferenceDashboard, { ativos: ativos, totais: totais, ganhoLiquido: ganhoLiquido, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, setTab: setTab, period: period, setPeriod: setPeriod, diasAlerta: diasAlerta, onNew: openNew }),
             " ",
             tab === 'aplicacoes' && React.createElement(ReferenceApplications, { ativos: ativos, metricsById: metricsById, refTaxas: ref, today: today, setTab: setTab, onNew: openNew, openEdit: openEdit, deleteInvestment: deleteInvestment, onResgatar: setShowResgate, pendingInvId: pendingInvId, clearPending: () => setPendingInvId(null), voltarAoTab: voltarAoTab, clearVoltar: () => setVoltarAoTab(null) }),
             " ",
-            tab === 'analise' && React.createElement(ReferenceAnalysis, { ativos: ativos, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, setTab: setTab, onSelectInv: (id) => { setPendingInvId(id); setVoltarAoTab('analise'); setTab('aplicacoes'); } }),
+            tab === 'analise' && React.createElement(ReferenceAnalysis, { ativos: ativos, metricsById: metricsById, refTaxas: ref, today: today, evolucao: evolucao, setTab: setTab, onMonth:key=>{setMaturityMonth(key);setTab('vencimentos');}, onInsight:type=>{if(type==='vencimentos'){setMaturityMonth('30');setTab('vencimentos');}else{setInsightType(type);setTab('insight');}}, onSelectInv: (id) => { setPendingInvId(id); setVoltarAoTab('analise'); setTab('aplicacoes'); } }),
             " ",
             tab === 'instituicoes' && React.createElement(ReferenceInstitutions, { ativos: ativos, metricsById: metricsById, setTab: setTab }),
             " ",
@@ -2572,7 +2643,7 @@ function ResgateModal({ inv, metrics, onClose, onConfirm }) {
     if (!inv)
         return null;
     const vl = Number(valorLiquido) || 0, ganho = vl - Number(inv.valorAplicado), rentPct = inv.valorAplicado ? (vl / Number(inv.valorAplicado) - 1) * 100 : 0;
-    return React.createElement("div", { style: { position: 'fixed', inset: 0, background: '#000000C8', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'max(20px,env(safe-area-inset-top)) 14px 28px', overflowY: 'auto', zIndex: 60 } },
+    return React.createElement("div", { className:"form-overlay secondary-dialog", role:"dialog", "aria-modal":true },
         React.createElement("div", { style: { background: C.panel, borderRadius: 18, width: '100%', maxWidth: 480, padding: 20, boxShadow: shadow, borderTop: `1px solid ${C.hairline}` } },
             React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 } },
                 React.createElement("h2", { style: { fontSize: 17, fontWeight: 800, margin: 0 } }, "Marcar como resgatado"),
@@ -2898,7 +2969,7 @@ function RelatorioPrint({ ativos, historico, totais, ganhoLiquido, metricsById, 
 }
 function DadosModal({ onClose, onExport, onImport, message, investmentsCount }) {
     const inputRef = React.useRef(null);
-    return React.createElement("div", { style: { position: 'fixed', inset: 0, background: '#000000C8', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'max(20px,env(safe-area-inset-top)) 14px 28px', overflowY: 'auto', zIndex: 60 } },
+    return React.createElement("div", { className:"form-overlay secondary-dialog", role:"dialog", "aria-modal":true },
         React.createElement("div", { style: { background: C.panel, borderRadius: 18, width: '100%', maxWidth: 520, padding: 20, boxShadow: shadow, borderTop: `1px solid ${C.hairline}` } },
             React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 } },
                 React.createElement("div", null,
@@ -2952,21 +3023,16 @@ function FormModal({ form, setForm, editingId, formError, refTaxas, investments,
     const gruposExistentes = investments.filter(i => i.status === 'ativo' && i.id !== editingId).reduce((acc, inv) => { const gid = inv.groupId || inv.id; if (!acc.some(x => x.id === gid))
         acc.push({ id: gid, inv }); return acc; }, []);
     const tesouro = form.tipo === 'Tesouro Direto';
-    return React.createElement("div", { style: { position: 'fixed', inset: 0, background: '#000000C8', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'max(20px,env(safe-area-inset-top)) 14px 28px', overflowY: 'auto', zIndex: 50 } },
-        React.createElement("div", { style: { background: C.panel, borderRadius: 18, width: '100%', maxWidth: 680, padding: 20, boxShadow: shadow, borderTop: `1px solid ${C.hairline}` } },
+    return React.createElement("div", {className:"form-overlay", role:"dialog", "aria-modal":true},
+        React.createElement("div", {className:"form-panel"},
             React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 } },
                 React.createElement("div", null,
                     React.createElement("h2", { style: { fontSize: 17, fontWeight: 750, margin: 0 } }, editingId ? 'Editar aplicação' : 'Nova aplicação'),
                     React.createElement("div", { style: { fontSize: 11, color: C.muted, marginTop: 3 } }, "Preencha s\u00F3 o que \u00E9 necess\u00E1rio; os detalhes avan\u00E7ados ficam abaixo.")),
                 React.createElement("button", { onClick: onClose, style: { background: 'none', border: 'none', color: C.muted, cursor: 'pointer' } },
                     React.createElement(Icon, { name: "x", size: 19 }))),
-            React.createElement("div", { className: "step-indicator" },
-                [['1', 'Tipo'], ['2', 'Detalhes'], ['3', 'Confirma\u00E7\u00E3o']].map(([n, l], i) => React.createElement(React.Fragment, { key: n },
-                    i > 0 && React.createElement("div", { className: "step-line" }),
-                    React.createElement("div", { className: "step-dot" + (i === 0 ? ' active' : '') },
-                        React.createElement("span", { className: "step-num" }, n),
-                        React.createElement("span", { className: "step-label" }, l))))),
-            React.createElement("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))', gap: 13 } },
+            React.createElement("div",{className:"form-section-title"},"Dados da aplicação · revise antes de salvar"),
+            React.createElement("div", {className:"form-fields"},
                 React.createElement(Field, { label: "Institui\u00E7\u00E3o / emissor" },
                     React.createElement("select", { style: inputStyle, value: bancoExistente ? form.instituicao : '__novo__', onChange: selecionarBanco },
                         React.createElement("option", { value: "__novo__" }, "+ Nova institui\u00E7\u00E3o"),
@@ -2982,7 +3048,8 @@ function FormModal({ form, setForm, editingId, formError, refTaxas, investments,
                             " \u00B7 ",
                             descricaoTaxa(inv, refTaxas))))),
                 React.createElement(Field, { label: "Tipo" },
-                    React.createElement(TipoSelector, { value: form.tipo, onChange: onTipoChange })),
+                    React.createElement("select",{value:form.tipo,onChange:e=>onTipoChange(e.target.value),style:inputStyle},TIPOS.map(t=>React.createElement("option",{key:t,value:t},t)))),
+                React.createElement("h3",{className:"form-subsection"},"Rentabilidade e prazo"),
                 React.createElement(Field, { label: "Indexador" },
                     React.createElement("select", { style: inputStyle, value: form.indexador, onChange: set('indexador') }, INDEXADORES.map(t => React.createElement("option", { key: t }, t)))),
                 React.createElement(Field, { label: parametroLabel(form.indexador), hint: tesouro ? `Taxa contratada: ${fmtPct(efetiva)} a.a. · mercado pode variar` : `taxa efetiva: ${fmtPct(efetiva)} a.a.` },
@@ -3016,6 +3083,7 @@ function FormModal({ form, setForm, editingId, formError, refTaxas, investments,
                                     React.createElement("option", null, "Renda+ mensal"),
                                     React.createElement("option", null, "Educa+ mensal")))),
                         React.createElement("div", { style: { fontSize: 10.5, color: C.muted, lineHeight: 1.45, marginTop: 9 } }, "O valor atual do Tesouro \u00E9 marcado a mercado. Por isso, quando voc\u00EA informar o valor bruto atual do extrato, ele prevalece sobre uma proje\u00E7\u00E3o matem\u00E1tica. A proje\u00E7\u00E3o at\u00E9 o vencimento usa a taxa contratada como refer\u00EAncia e \u00E9 identificada como estimativa."))),
+                React.createElement("h3",{className:"form-subsection"},"Tributação e detalhes opcionais"),
                 React.createElement(Field, { label: "IR manual (%)", hint: "vazio = tabela regressiva" },
                     React.createElement("input", { type: "number", style: inputStyle, placeholder: "autom\u00E1tico", value: form.aliquotaIRManual, onChange: set('aliquotaIRManual') })),
                 !tesouro && React.createElement(Field, { label: "Override de taxa projetada (% a.a.)", hint: "opcional" },
@@ -3032,5 +3100,103 @@ function FormModal({ form, setForm, editingId, formError, refTaxas, investments,
             React.createElement("div", { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 } },
                 React.createElement("button", { onClick: onClose, style: { background: 'none', border: `1px solid ${C.hairline}`, color: C.muted, borderRadius: 9, padding: '9px 14px', cursor: 'pointer' } }, "Cancelar"),
                 React.createElement("button", { onClick: onSave, style: { background: C.blue, border: 'none', color: '#fff', borderRadius: 9, padding: '9px 16px', cursor: 'pointer', fontWeight: 750 } }, editingId ? 'Salvar' : 'Adicionar'))));
+}
+// Componentes de apresentação v16. Reutilizam os resultados do motor original.
+const h = React.createElement;
+function InvestmentOverviewList({items,metricsById,refTaxas,onSelect,urgent=false}) {
+    return h("div",{className:"overview-list"},
+        h("p",{className:"muted overview-count"},items.length+" investimentos"),
+        !items.length && h("div",{className:"empty-chart"},"Nenhum investimento encontrado."),
+        items.map(i=>{
+            const m=metricsById[i.id], d=m.diasRestantes, p=percentualCDIEquivalente(i,refTaxas,Math.max(m.diasCorridos,1));
+            return h("button",{className:"overview-item",key:i.id,onClick:()=>onSelect(i)},
+                h(InstitutionMark,{nome:i.instituicao,size:36}),
+                h("div",{className:"overview-main"},h("b",null,tituloInvestimento(i)),h("small",null,nomeInstituicao(i.instituicao)+" · "+fmtData(i.dataVencimento)),h("small",{className:urgent&&d<=7?"warn":"muted"},urgent?(d===0?"Vence hoje":d+" dias restantes"):(p==null?"CDI equivalente indisponível":fmtPct(p)+" CDI equivalente"))),
+                h("div",{className:"overview-value"},h("strong",null,fmtBRL(m.valorAtualLiquido)),h("small",null,"Valor líquido")),
+                h(Icon,{name:"chevronRight",size:15}));
+        }));
+}
+function MaturityScreen({ativos,metricsById,refTaxas,days,month,onSelect}) {
+    const [range,setRange]=useState(month==='30'?30:days);
+    const specific=month && month!=='30';
+    const items=ativos.filter(i=>{const d=metricsById[i.id].diasRestantes;return d>=0&&(specific?i.dataVencimento.slice(0,7)===month:d<=range);}).sort((a,b)=>a.dataVencimento.localeCompare(b.dataVencimento));
+    const total=items.reduce((s,i)=>s+metricsById[i.id].valorAtualLiquido,0);
+    const bands=[["Até 7 dias",items.filter(i=>metricsById[i.id].diasRestantes<=7),"#F0555D"],["8 a 30 dias",items.filter(i=>metricsById[i.id].diasRestantes>7&&metricsById[i.id].diasRestantes<=30),"#D7A84A"],["Acima de 30 dias",items.filter(i=>metricsById[i.id].diasRestantes>30),"#2F80ED"]];
+    return h("div",{className:"screen"},h("div",{className:"page-head"},h("h1",null,"Vencimentos")),h(RefCard,null,h("div",{className:"section-head"},h("h2",null,specific?"Mês: "+month.slice(5)+"/"+month.slice(0,4):"Próximos vencimentos")),!specific&&h("div",{className:"chips"},[7,15,30,60,90].map(n=>h("button",{key:n,className:range===n?"on":"",onClick:()=>setRange(n)},n+" dias"))),h("div",{className:"hero-value small"},fmtBRL(total)),h("p",{className:"muted"},"Saldo líquido atual dos títulos selecionados"),
+        h("div",{className:"maturity-bands"},bands.map(([label,list,color])=>h("div",{key:label},h("div",{className:"band-label"},h("span",null,label),h("b",null,list.length)),h("div",{className:"band-track"},h("div",{style:{background:color,width:(items.length?100*list.length/items.length:0)+"%"}})))))),
+        h(RefCard,null,h("div",{className:"section-head"},h("h2",null,"Investimentos correspondentes")),h(InvestmentOverviewList,{items,metricsById,refTaxas,onSelect,urgent:true})));
+}
+function InsightScreen({ativos,metricsById,refTaxas,type,onSelect}) {
+    const grupos=grupoInstituicoes(ativos,metricsById);
+    const media=pctCDIGrupo(ativos,metricsById,refTaxas);
+    const cdi=i=>percentualCDIEquivalente(i,refTaxas,Math.max(metricsById[i.id].diasCorridos,1));
+    const itens=type==='concentracao'?(grupos[0]?.items||[]):ativos.filter(i=>cdi(i)!=null&&media!=null&&cdi(i)<media).sort((a,b)=>cdi(a)-cdi(b));
+    return h("div",{className:"screen"},h("div",{className:"page-head"},h("h1",null,type==='concentracao'?"Concentração":"Abaixo da média")),h(RefCard,null,h("div",{className:"section-head"},h("h2",null,type==='concentracao'?nomeInstituicao(grupos[0]?.nome||""):"CDI equivalente inferior à média")),h("p",{className:"muted"},type==='concentracao'?"Aplicações do maior emissor da carteira.":"Média da carteira: "+(media==null?"—":fmtPct(media)+" CDI")),h(InvestmentOverviewList,{items:itens,metricsById,refTaxas,onSelect})));
+}
+function PeriodResultChart({rows}) {
+    const [mode,setMode]=useState('resultado'), [selected,setSelected]=useState(null);
+    const data=rows.slice().reverse(), pct=mode==='rentabilidade';
+    const max=Math.max(0.01,...data.flatMap(r=>pct?[Math.abs(r.ret||0),Math.abs(r.cdi||0)]:[Math.abs(r.ganho||0)]));
+    const item=data.find(r=>r.key===selected);
+    return h("div",{className:"period-chart"},
+        h("div",{className:"chips compact"},[["resultado","Resultado (R$)"],["rentabilidade","Carteira × CDI"]].map(([k,l])=>h("button",{key:k,className:mode===k?"on":"",onClick:()=>setMode(k)},l))),
+        h("div",{className:"chart-readout"},item?item.label+" · "+fmtBRL(item.ganho)+" · Carteira "+fmtPct(item.ret)+" · CDI "+(item.cdi==null?"—":fmtPct(item.cdi)):"Toque em uma coluna para ver os valores"),
+        h("div",{className:"bars-scroll"},h("div",{className:"bars-grid result-grid",style:{minWidth:Math.max(250,data.length*48)}},data.map(r=>h("button",{key:r.key,className:"chart-button bar-group"+(selected===r.key?" picked":""),onClick:()=>setSelected(r.key)},h("div",{className:"bar-pair"},h("span",{className:"bar "+(pct?(r.ret<(r.cdi??r.ret)?"negative":"green"):(r.ganho<0?"negative":"green")),style:{height:Math.max(2,Math.abs(pct?r.ret:r.ganho)/max*118)+"px"}}),pct&&h("span",{className:"bar blue",style:{height:Math.max(2,Math.abs(r.cdi||0)/max*118)+"px"}})),h("small",null,r.label))))),
+        h("div",{className:"bar-legend"},h("span",null,h("i",{className:"dot green"}),pct?"Carteira":"Resultado positivo"),pct&&h("span",null,h("i",{className:"dot blue"}),"CDI"),h("span",null,h("i",{className:"dot red"}),pct?"Abaixo do CDI":"Resultado negativo")));
+}
+function PatrimonyChart({series,ativos,metricsById,refTaxas,today}) {
+    const [selected,setSelected]=useState(null);
+    const data=useMemo(()=>{
+        if(!series?.length)return [];
+        const dates=series.filter((_,i)=>i===0||i===series.length-1||i%Math.max(1,Math.ceil(series.length/20))===0);
+        return dates.map(p=>{
+            const date=p.date.split('/').reverse().join('-');
+            const liquid=date===today?ativos.reduce((s,i)=>s+metricsById[i.id].valorAtualLiquido,0):ativos.filter(i=>i.dataAplicacao<=date).reduce((s,i)=>s+calcMetrics({...i,valorAtualBrutoManual:'',precoUnitarioAtual:''},date,refTaxas).valorAtualLiquido,0);
+            return {...p,liquid,ganho:liquid-p.aplicado};
+        });
+    },[series,ativos,metricsById,refTaxas,today]);
+    if(!data.length)return h("p",{className:"empty-chart"},"Sem dados.");
+    const p=data.find(d=>d.date===selected)||data.at(-1);
+    const min=Math.min(0,...data.map(d=>d.ganho)), max=Math.max(1,...data.flatMap(d=>[d.liquid,d.aplicado,d.ganho]));
+    const stamp=d=>Date.parse(d.date.split('/').reverse().join('-')+'T12:00:00Z');
+    const since=stamp(data[0]), duration=Math.max(1,stamp(data.at(-1))-since);
+    const x=i=>64+(stamp(data[i])-since)/duration*506, y=v=>184-(v-min)/(max-min)*164;
+    const path=k=>data.map((d,i)=>(i?"L":"M")+x(i)+","+y(d[k])).join(" ");
+    return h("div",{className:"patrimony-chart"},
+        h("div",{className:"patrimony-kpis"},[["Capital investido",p.aplicado,"#2F80ED"],["Patrimônio líquido",p.liquid,"#22C55E"],["Ganho líquido",p.ganho,"#D7A84A"]].map(([l,v,c])=>h("div",{key:l},h("small",null,l),h("b",{style:{color:c}},fmtBRL(v))))),
+        h("div",{className:"chart-readout"},"Posição em "+p.date+" · toque na linha do tempo"),
+        h("svg",{viewBox:"0 0 600 200",role:"img","aria-label":"Evolução do patrimônio líquido, capital e ganho"},
+            [0,.25,.5,.75,1].map(t=>h("g",{key:t},h("line",{x1:64,x2:575,y1:y(min+(max-min)*t),y2:y(min+(max-min)*t),stroke:"rgba(120,130,150,.23)"}),h("text",{x:59,y:y(min+(max-min)*t)+4,textAnchor:"end",fontSize:11,fill:"var(--muted)"},fmtBRLk(min+(max-min)*t)))),
+            [["aplicado","#2F80ED"],["liquid","#22C55E"],["ganho","#D7A84A"]].map(([k,c])=>h("path",{key:k,d:path(k),fill:"none",stroke:c,strokeWidth:3,strokeLinecap:"round",vectorEffect:"non-scaling-stroke"})),
+            data.map((d,i)=>h("g",{key:d.date,onClick:()=>setSelected(d.date),role:"button",tabIndex:0,onKeyDown:e=>{if(e.key==="Enter"||e.key===" ")setSelected(d.date);},"aria-label":d.date},h("rect",{x:x(i)-Math.min(16,250/data.length),y:5,width:Math.min(32,500/data.length),height:185,fill:"transparent"}),h("circle",{cx:x(i),cy:y(d.liquid),r:d.date===p.date?5:2.5,fill:"#22C55E"})))),
+        h("div",{className:"chart-axis patrimony-dates"},h("span",null,data[0].date),h("span",null,data.at(-1).date)),
+        h("p",{className:"muted chart-explanation"},"A linha azul mostra os aportes; a verde, o patrimônio após impostos estimados; a dourada, a diferença. Histórico estimado para aplicações ainda ativas; marcação a mercado informada somente na posição atual. Não representa aportes ou resgates históricos já encerrados."));
+}
+function ReportV16({ativos,historico,totais,ganhoLiquido,metricsById,refTaxas,today,evolucao,onClose}) {
+    const grupos=grupoInstituicoes(ativos,metricsById);
+    const periods=rentabilidadeAcumuladaPeriods(ativos,refTaxas,today);
+    const rows=buildTabelaPeriodos(ativos,refTaxas,today,'mes');
+    const insights=buildInsights(ativos,metricsById,refTaxas,today);
+    const maturity=ativos.filter(i=>metricsById[i.id].diasRestantes>=0).sort((a,b)=>a.dataVencimento.localeCompare(b.dataVencimento));
+    const venc30=maturity.filter(i=>metricsById[i.id].diasRestantes<=30), v30=venc30.reduce((s,i)=>s+metricsById[i.id].valorAtualLiquido,0);
+    const instTotal=totais.liquido||1;
+    const isentos=ativos.filter(i=>i.isentoIR).reduce((s,i)=>s+metricsById[i.id].valorAtualLiquido,0);
+    const col=(label,value)=>h("div",{key:label,className:"report-kpi"},h("small",null,label),h("strong",null,value));
+    const table=(headers,data)=>h("table",{className:"report-table"},h("thead",null,h("tr",null,headers.map((x,i)=>h("th",{key:i},x)))),h("tbody",null,data.map((r,i)=>h("tr",{key:i},r.map((v,j)=>h("td",{key:j},v))))));
+    const section=(title,subtitle,...children)=>h("section",{className:"report-section"},h("h2",null,title),h("p",{className:"report-subtitle"},subtitle),...children);
+    return h("div",{className:"report-page"},
+        h("div",{className:"report-toolbar no-print"},h("button",{onClick:onClose},"‹ Voltar"),h("button",{onClick:()=>window.print()},"Imprimir / salvar PDF")),
+        h("article",{className:"report-content"},
+            h("header",{className:"report-cover"},h("div",{className:"report-brand"},"RAZÃO · RENDA FIXA"),h("h1",null,"Relatório patrimonial"),h("p",null,"Posição da carteira em "+fmtData(today)),h("div",{className:"report-cover-value"},fmtBRL(totais.liquido)),h("p",null,"Patrimônio líquido atual")),
+            h("div",{className:"report-kpis"},col("Capital investido",fmtBRL(totais.aplicado)),col("Patrimônio bruto",fmtBRL(totais.bruto)),col("Ganho líquido",fmtBRL(ganhoLiquido)),col("IR + IOF estimados",fmtBRL(totais.bruto-totais.liquido)),col("Aplicações ativas",ativos.length+" em "+grupos.length+" instituições"),col("Vencem em 30 dias",fmtBRL(v30))),
+            section("01 · Leitura executiva","Indicadores para acompanhar a composição e desempenho da carteira.",h("div",{className:"report-insights"},insights.map(a=>h("div",{key:a.tipo},h("b",null,a.titulo),h("strong",null,a.valor),h("p",null,a.texto))),h("div",null,h("b",null,"Isenção de IR"),h("strong",null,fmtPct(isentos/instTotal*100)),h("p",null,"Do saldo líquido em títulos isentos.")))),
+            section("02 · Evolução patrimonial","Aportes, patrimônio líquido e ganhos acumulados.",h(PatrimonyChart,{series:evolucao,ativos,metricsById,refTaxas,today})),
+            section("03 · Rentabilidade e referências","Resultado financeiro, retorno bruto, CDI e inflação por período.",table(["Período","Resultado","Carteira","CDI","% do CDI","IPCA"],periods.map(p=>[p.label,p.ganhoBRL==null?"—":fmtBRL(p.ganhoBRL),fmtPct(p.ret),fmtPct(p.cdi),h("span",{className:p.pctCDI==null?"":p.pctCDI<100?"warn":"green-txt"},fmtPct(p.pctCDI)),fmtPct(p.ipca)])),h(PerformanceBars,{ativos,refTaxas,today,period:'ano'})),
+            section("04 · Resultado financeiro mensal","Histórico de resultados e comparação com o CDI.",h(PeriodResultChart,{rows:rows.slice(0,12)}),table(["Mês","Resultado","Carteira","CDI"],rows.map(r=>[r.label,fmtBRL(r.ganho),h("span",{className:r.cdi==null?"":r.ret<r.cdi?"warn":"green-txt"},fmtPct(r.ret)),fmtPct(r.cdi)]))),
+            section("05 · Distribuição por instituição","Participação no patrimônio líquido.",h("div",{className:"report-distribution"},grupos.map(g=>h("div",{key:g.key},h("div",{className:"band-label"},h("b",null,nomeInstituicao(g.nome)),h("span",null,fmtBRL(g.liquido)+" · "+fmtPct(g.liquido/instTotal*100))),h("div",{className:"band-track"},h("div",{style:{width:Math.max(0,g.liquido/instTotal*100)+"%",background:"#2F80ED"}}))))),table(["Instituição","Aplicado","Líquido","CDI equiv."],grupos.map(g=>[nomeInstituicao(g.nome),fmtBRL(g.aplicado),fmtBRL(g.liquido),fmtPct(pctCDIGrupo(g.items,metricsById,refTaxas))]))),
+            section("06 · Agenda de vencimentos","Saldos líquidos atuais, não valores projetados de resgate.",h(VencimentosFuturosChart,{ativos,metricsById,today}),table(["Vencimento","Instituição / título","Dias","Saldo líquido"],maturity.map(i=>[fmtData(i.dataVencimento),nomeInstituicao(i.instituicao)+" · "+tituloInvestimento(i),metricsById[i.id].diasRestantes,fmtBRL(metricsById[i.id].valorAtualLiquido)]))),
+            section("07 · Inventário da carteira","Todas as aplicações ativas, individualmente.",table(["Instituição / título","Aplicação","Aplicado","Saldo líquido"],ativos.map(i=>[nomeInstituicao(i.instituicao)+" · "+tituloInvestimento(i),fmtData(i.dataAplicacao),fmtBRL(i.valorAplicado),fmtBRL(metricsById[i.id].valorAtualLiquido)]))),
+            historico.length>0&&section("08 · Histórico de resgates","Valores informados na carteira.",table(["Instituição / título","Resgate","Valor líquido"],historico.map(i=>[nomeInstituicao(i.instituicao)+" · "+tituloInvestimento(i),fmtData(i.dataResgate),i.valorResgatadoLiquido==null?"—":fmtBRL(i.valorResgatadoLiquido)]))),
+            h("footer",{className:"report-footer"},"Razão · Relatório gerado em "+fmtData(today)+". CDI: "+fmtPct(refTaxas.cdi)+" a.a. · última referência "+(refTaxas.dataCDI?fmtData(refTaxas.dataCDI):"manual")+". Valores e impostos estimados quando aplicável; retornos seguem a metodologia já disponível no aplicativo. Não constitui recomendação de investimento.")));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App, null));

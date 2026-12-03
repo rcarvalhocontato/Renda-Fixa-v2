@@ -1,19 +1,19 @@
 {
   "name": "Razão — Renda Fixa",
   "short_name": "Razão",
-  "start_url": "./index.html",
+  "start_url": "./?v=15.0",
   "display": "standalone",
-  "background_color": "#092c2b",
-  "theme_color": "#092c2b",
+  "background_color": "#07111c",
+  "theme_color": "#07111c",
   "icons": [
     {
-      "src": "icon-512.png",
+      "src": "icon-v14.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "icon-180.png",
+      "src": "icon-v14-180.png",
       "sizes": "180x180",
       "type": "image/png",
       "purpose": "any maskable"
